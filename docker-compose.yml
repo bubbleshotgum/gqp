@@ -1,0 +1,104 @@
+services:
+  # ------------------------------------------------------------------
+  # Сервис аутентификации и ядро предметной области (REST API)
+  # ------------------------------------------------------------------
+  auth:
+    build:
+      context: ./auth
+      dockerfile: Dockerfile
+    container_name: telemed-auth
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DB_HOST: database
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-telemed}
+      DB_PASSWORD: ${DB_PASSWORD:-telemed}
+      DB_NAME: ${DB_NAME:-telemedicine}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-secret-key}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
+      VIDEO_SERVICE_URL: http://video:4001
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    ports:
+      - "127.0.0.1:${AUTH_PORT:-4000}:4000"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - telemed
+
+  # ------------------------------------------------------------------
+  # Сервис видеоконсультаций (Socket.IO)
+  # ------------------------------------------------------------------
+  video:
+    build:
+      context: ./video
+      dockerfile: Dockerfile
+    container_name: telemed-video
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "4001"
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-secret-key}
+      AUTH_SERVICE_URL: http://auth:4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    ports:
+      - "127.0.0.1:${VIDEO_PORT:-4001}:4001"
+    depends_on:
+      - auth
+    networks:
+      - telemed
+
+  # ------------------------------------------------------------------
+  # Клиентское приложение (React + Tailwind CSS, статика через nginx)
+  # ------------------------------------------------------------------
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: telemed-client
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CLIENT_PORT:-3000}:80"
+    depends_on:
+      - auth
+      - video
+    networks:
+      - telemed
+
+  # ------------------------------------------------------------------
+  # СУБД MySQL
+  # ------------------------------------------------------------------
+  database:
+    build:
+      context: ./database
+      dockerfile: Dockerfile
+    container_name: telemed-database
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-telemedicine}
+      MYSQL_USER: ${DB_USER:-telemed}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-telemed}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-telemed-root}
+    ports:
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-ptelemed-root"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - telemed
+
+networks:
+  telemed:
+    driver: bridge
+
+volumes:
+  db_data:
+    driver: local
